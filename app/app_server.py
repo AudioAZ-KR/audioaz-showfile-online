@@ -12,6 +12,7 @@ import difflib
 import json
 import os
 import re
+import unicodedata
 import shutil
 import socket
 import subprocess
@@ -228,11 +229,14 @@ def std_abbr_suggest(sheet_name):
     return out[:12]
 
 
-CHAINS = {'vocal': ['Clear Voice Live', 'CrvEqtrL', 'Pro-Q 4', 'F6-RTA'],
-          'inst': ['Pro-Q 4', 'F6-RTA'],
+# 2026-12-03 사장님 기본값: 모든 랙 Curves Equator → Pro-Q 4 → F6, 보컬은 맨 앞 Clear Voice Live 1.1,
+# 스테레오 기타(AG·EG·GTR)는 맨 앞 bx_stereomaker. 플러그인 초기값은 base/sprk_base.sprk 기준 랙에 들어 있음
+# (F6 Range -12·Thresh 0, Curves Full Reset, CVL 0, stereomaker Stereo-Exp 140%·Mono-Freq 250Hz)
+CHAINS = {'vocal': ['Clear Voice Live 1.1', 'CrvEqtrL', 'Pro-Q 4', 'F6-RTA'],
+          'inst': ['CrvEqtrL', 'Pro-Q 4', 'F6-RTA'],
           'none': []}
-CHAIN_LABEL = {'vocal': '보컬 (CVL→Crv→Q4→F6)', 'inst': '악기 (Q4→F6)', 'none': '빈 랙'}
-STEREO_UNSUPPORTED = {'Clear Voice Live'}   # 템플릿에 모노 변형만 있는 플러그인
+CHAIN_LABEL = {'vocal': '보컬 (CVL→Crv→Q4→F6)', 'inst': '기본 (Crv→Q4→F6)', 'none': '빈 랙'}
+STEREO_UNSUPPORTED = {'Clear Voice Live 1.1'}   # 템플릿에 모노 변형만 있는 플러그인
 
 
 DEFAULT_CFG = {
@@ -326,9 +330,15 @@ def sprk_chain_auto(c):
         return 'none'
     if c.get('group') == 'Sings':
         return 'vocal'
-    if c.get('group') in ('Drums', 'Key', 'GTR', 'AG', 'Piano', 'Bass'):
-        return 'inst'
-    return 'none'
+    return 'inst'   # 클릭·TB 외 모든 채널 기본 체인 (그룹 없는 채널 포함)
+
+
+def is_guitar(c):
+    """AG·EG·GTR·기타 채널(그룹 GTR/AG 포함). 베이스 기타는 제외."""
+    nm = unicodedata.normalize('NFC', c.get('name', '') + ' ' + (c.get('klang_name') or ''))
+    if re.search(r'bass|베이스', nm, re.I):
+        return False
+    return c.get('group') in ('GTR', 'AG') or bool(re.search(r'\b(AG|EG|GTR|E\.?G|A\.?G)\b|guitar|기타', nm, re.I))
 
 
 def apply_name_edits(chans, edits):
@@ -393,6 +403,8 @@ def build_sprk_spec(spec, chain_overrides, max_ch=None):
             kind = sprk_chain_auto(c)
         chain = [pl for pl in CHAINS[kind]
                  if not (len(chs) == 2 and pl in STEREO_UNSUPPORTED)]
+        if len(chs) == 2 and chain and is_guitar(c):   # 스테레오 기타 = 맨 앞 bx_stereomaker
+            chain = ['bx_stereomaker'] + chain
         racks.append({'rack': rack, 'name': name, 'ch': chs, 'chain': chain,
                       '_group': c.get('group'), '_click': ('click' in c['name'].lower()
                                                            or '클릭' in c['name'])})
